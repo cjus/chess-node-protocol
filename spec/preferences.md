@@ -82,8 +82,11 @@ ignored; unknown preference keys are rejected, not silently discarded.
 A node may find a stored setting it doesn't know, written by a newer node of the same
 schema. It keeps that setting stored as it is, through its own writes, and leaves it out
 of the snapshots it returns, since its clients don't know it either; it doesn't refuse to
-open the store. A patch naming such a key is still rejected. A key the node knows is
-checked when read from storage as when written.
+open the store. A patch naming such a key is still rejected. The same holds for a stored
+value the node doesn't accept for a key it knows, since a newer node may accept more: the
+node keeps it stored as it is and leaves the key out of its snapshots, so the client uses
+its default, until a patch to that key replaces it. A patch with such a value is still
+rejected. A stored value that isn't a setting at all is an error.
 
 A success is emitted only after FULL-synchronous SQLite commit (`fullfsync` is
 also enabled where supported). The transaction records the canonical request and
@@ -145,8 +148,10 @@ start without a changed `settings.toml` stopping the node.
 
 A new key is a compatible change and keeps schema 1: an older node rejects it in a patch,
 as an unknown key, and keeps it, unseen, when it finds it stored (above; chessdb from
-cjus/chessdb#9). Removing a key, changing its type or narrowing the values it accepts
-needs a new schema version.
+cjus/chessdb#9). A key gaining a value is compatible the same way: an older node rejects
+the value in a patch and keeps it, unseen, when it finds it stored (chessdb from
+cjus/chessdb#106). Removing a key, changing its type or narrowing the values it accepts
+needs a new schema version, since a value stored before would no longer be used.
 
 ## Client integration still required
 
