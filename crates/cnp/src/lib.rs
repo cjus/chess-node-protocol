@@ -12,10 +12,10 @@
 //! - [`engine`]: searching positions (`engine/…`);
 //! - [`voice`]: text to speech, speech to text, and listening to speech as it comes
 //!   (`voice/…`);
-//! - [`preferences`], [`games`], [`backups`] and [`knowledge`]: proposed draft extensions for a
-//!   node that keeps a program's settings and its library of games, backs them up, and imports
-//!   puzzles and positions from outside sources (`preferences/…`, `games/…`, `backups/…`,
-//!   `knowledge/…`);
+//! - [`preferences`], [`games`], [`presets`], [`backups`] and [`knowledge`]: proposed draft
+//!   extensions for a node that keeps a program's settings, its library of games and its
+//!   named sets of settings, backs them up, and imports puzzles and positions from outside
+//!   sources (`preferences/…`, `games/…`, `presets/…`, `backups/…`, `knowledge/…`);
 //! - [`stdio`]: reading and writing messages, one per line.
 //!
 //! The crate has no runtime and no threads of its own: a program reads messages in a loop of
@@ -53,6 +53,7 @@ pub mod lifecycle;
 pub mod message;
 pub mod method;
 pub mod preferences;
+pub mod presets;
 pub mod stdio;
 pub mod voice;
 

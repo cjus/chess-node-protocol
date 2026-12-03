@@ -34,6 +34,9 @@ revision-checked patches and durable retry receipts for review with chessdb.
 [Draft-1 games](spec/games.md) and `cnp::games` add a library of games a node keeps: saves
 that are safe to repeat, a list newest first that can be searched by the players' names and
 the PGN's tags, a game read back whole, a game deleted, and games imported in batches.
+[Draft-1 presets](spec/presets.md) and `cnp::presets` add named sets of settings a node
+keeps, each with an optional picture: saves that are safe to repeat, a list in the order they
+were made, a preset read back whole for the client to apply, and a preset deleted.
 [Draft-1 backups](spec/backups.md) and `cnp::backups` add snapshots of all a node keeps,
 listed, made, and restored with the restore's own backup to undo it.
 [Draft-1 knowledge](spec/knowledge.md) and `cnp::knowledge` add importing puzzles, evaluated

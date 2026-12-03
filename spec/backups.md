@@ -4,10 +4,11 @@ This is a **proposed CNP extension**, submitted for review alongside chessdb's i
 and Solrac's backups (cjus/chessgui#173). It is not an accepted addition to upstream CNP. It
 uses CNP 1.0's transport, lifecycle, envelopes and error codes unchanged; the typed Rust
 markers and limits are `cnp::backups`. It is served by a node that keeps a program's data,
-such as chessdb, beside the [preferences](preferences.md) and [games](games.md) extensions.
+such as chessdb, beside the [preferences](preferences.md), [games](games.md) and
+[presets](presets.md) extensions.
 
-A backup is a snapshot of **everything the node keeps for the program**: its preferences and
-its games, together, as they were at one moment. A client lists the backups, asks for one,
+A backup is a snapshot of **everything the node keeps for the program**: its preferences, its
+games and its [presets](presets.md), together, as they were at one moment. A client lists the backups, asks for one,
 and restores one. Where the node keeps them is its launch configuration (chessdb's
 `--backups-dir`), never a request's: a request names a backup only by the identity the node
 gave it.
