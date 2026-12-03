@@ -19,6 +19,7 @@ conforms to CNP 1.0 if it passes every session that applies to it.
 | `voice/` | Voices, models, refusing bad requests, and audio for a listen that isn't there (spec 8) | Voice nodes |
 | `preferences/` | The draft preferences extension's read (`spec/preferences.md`) | Nodes that keep preferences |
 | `games/` | The draft games extension: a save, its retry, a reused version, get, list, searching, deleting, importing and a game's source (`spec/games.md`) | Nodes that keep games (searching, deleting, importing and sources: those that offer them) |
+| `presets/` | The draft presets extension: a save, its retry, a reused version, newer and older saves, get, the list's order and pages, and deleting (`spec/presets.md`) | Nodes that keep presets (deleting: those that offer it) |
 | `backups/` | The draft backups extension: the day's automatic backup once, a backup made, restored and the restore undone (`spec/backups.md`) | Nodes that back up what they keep |
 | `knowledge/` | The draft knowledge extension: an import's refusals, with none started, and reads on an empty library: arrays, the position an analysis is of, and refusals; its space: usage, and refusing a removal; opening names: the last named position along a line, a transposition, a line nothing names, and refusals (`spec/knowledge.md`) | Nodes that import puzzles and positions (space, opening names: those that offer them) |
 
