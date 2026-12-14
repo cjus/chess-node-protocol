@@ -33,6 +33,14 @@
 //! doesn't understand (a variation, an annotation) can then read the text again when its
 //! reader improves, and nothing the file held is lost. The node only keeps it.
 //!
+//! **A story of the game.** A client may save a prose account of a game beside it ([`Game::story`],
+//! on a node that keeps it: [`Capabilities::story`]): a few passages, each optionally about one
+//! of the game's moves, with a fingerprint of what the client wrote it from, the name of what
+//! wrote it and how long it was asked to be. The node only keeps it and gives it back; the
+//! client compares the fingerprint with the game it holds now to tell a story that still
+//! fits from one the game has since outgrown. It is bounded ([`MAX_STORY_PASSAGES`],
+//! [`MAX_STORY_TEXT_BYTES`]) within the game's size.
+//!
 //! **Pitfall: one message holds a whole game.** A node serving games reads messages of at
 //! least [`MESSAGE_BYTES`] (64 KiB, chessdb's limit), so a game is bounded
 //! ([`MAX_GAME_BYTES`], [`MAX_PGN_BYTES`], [`MAX_PLIES`]) with room left for the envelope of
@@ -55,6 +63,19 @@ pub const MAX_PGN_BYTES: usize = 32 * 1024;
 /// The longest [`Game::source`], in bytes: as long as a PGN. With both that long, a game is
 /// past [`MAX_GAME_BYTES`], so a client saves the source only when the game still fits.
 pub const MAX_SOURCE_BYTES: usize = MAX_PGN_BYTES;
+/// The longest [`Story::key`], in bytes.
+pub const MAX_STORY_KEY_BYTES: usize = 64;
+/// The longest [`Story::author`], in bytes.
+pub const MAX_STORY_AUTHOR_BYTES: usize = MAX_NAME_BYTES;
+/// The longest [`Story::detail`], in bytes.
+pub const MAX_STORY_DETAIL_BYTES: usize = 32;
+/// The most passages a [`Story`] may have.
+pub const MAX_STORY_PASSAGES: usize = 64;
+/// The longest [`Passage::text`], in bytes.
+pub const MAX_PASSAGE_BYTES: usize = 2 * 1024;
+/// The most text a [`Story`] may hold, its passages together, in bytes: with a PGN at its
+/// longest, a game still keeps within [`MAX_GAME_BYTES`] when the story is this long.
+pub const MAX_STORY_TEXT_BYTES: usize = 12 * 1024;
 /// The most moves (plies) a saved game may have.
 pub const MAX_PLIES: u32 = 1000;
 /// The longest time control, in bytes.
@@ -109,6 +130,10 @@ pub struct Capabilities {
     /// without it ignores the field, as it ignores any unknown field.
     #[serde(default)]
     pub source: bool,
+    /// The node keeps a game's [`Game::story`] and gives it back with [`Get`]. A node
+    /// without it ignores the field, as it ignores any unknown field.
+    #[serde(default)]
+    pub story: bool,
     /// The contract the node implements, [`CONTRACT`]; absent means don't send games
     /// requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -162,6 +187,73 @@ pub struct Clock {
     pub times_ms: Vec<[u64; 2]>,
 }
 
+/// One passage of a game's [`Story`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Passage {
+    /// What it says: 1 to [`MAX_PASSAGE_BYTES`] bytes.
+    pub text: String,
+    /// The move it is about, as its ply's index in the game: 0 is White's first move. Below
+    /// the game's [`Game::plies`]. Missing for a passage about the game as a whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u32>,
+}
+
+/// A prose account of a game, kept beside it ([`Game::story`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Story {
+    /// A fingerprint of what the client wrote the story from, as the client makes it: the
+    /// node keeps it and gives it back, and the client compares it with the game it holds
+    /// later to tell whether the story still fits. 1 to [`MAX_STORY_KEY_BYTES`] bytes, no
+    /// control characters.
+    pub key: String,
+    /// What wrote it, as the client names it. 1 to [`MAX_STORY_AUTHOR_BYTES`] bytes, no
+    /// control characters.
+    pub author: String,
+    /// How long it was asked to be, as the client writes it, like `short`. 1 to
+    /// [`MAX_STORY_DETAIL_BYTES`] bytes, no control characters.
+    pub detail: String,
+    /// Its passages, in the order they are read: 1 to [`MAX_STORY_PASSAGES`], at most
+    /// [`MAX_STORY_TEXT_BYTES`] bytes of text together.
+    pub passages: Vec<Passage>,
+}
+
+impl Story {
+    /// Whether the story keeps within the contract's shapes and sizes for a game of `plies`
+    /// moves, and why not.
+    pub fn validate(&self, plies: u32) -> Result<(), String> {
+        for (what, text, max) in [
+            ("key", &self.key, MAX_STORY_KEY_BYTES),
+            ("author", &self.author, MAX_STORY_AUTHOR_BYTES),
+            ("detail", &self.detail, MAX_STORY_DETAIL_BYTES),
+        ] {
+            if !valid_text(text, max) {
+                return Err(format!(
+                    "a story's {what} is 1 to {max} bytes, without control characters"
+                ));
+            }
+        }
+        if !(1..=MAX_STORY_PASSAGES).contains(&self.passages.len()) {
+            return Err(format!("a story has 1 to {MAX_STORY_PASSAGES} passages"));
+        }
+        let mut total = 0;
+        for passage in &self.passages {
+            if passage.text.is_empty() || passage.text.len() > MAX_PASSAGE_BYTES {
+                return Err(format!("a passage is 1 to {MAX_PASSAGE_BYTES} bytes"));
+            }
+            if passage.at.is_some_and(|at| at >= plies) {
+                return Err("a passage is about a move the game has".into());
+            }
+            total += passage.text.len();
+        }
+        if total > MAX_STORY_TEXT_BYTES {
+            return Err(format!(
+                "a story holds at most {MAX_STORY_TEXT_BYTES} bytes of text"
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// A game as a client saves it, and as [`Get`] gives it back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Game {
@@ -191,6 +283,9 @@ pub struct Game {
     /// 1 to [`MAX_SOURCE_BYTES`] bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// A prose account of the game, if the client keeps one ([`Capabilities::story`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub story: Option<Story>,
 }
 
 impl Game {
@@ -222,6 +317,9 @@ impl Game {
             && (source.is_empty() || source.len() > MAX_SOURCE_BYTES)
         {
             return Err(format!("a game's source is 1 to {MAX_SOURCE_BYTES} bytes"));
+        }
+        if let Some(story) = &self.story {
+            story.validate(self.plies)?;
         }
         if let Some(clock) = &self.clock {
             if !valid_text(&clock.control, MAX_CONTROL_BYTES) {

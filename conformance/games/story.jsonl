@@ -1,0 +1,17 @@
+{"session":"games-story","description":"draft-1 games: a game saved with a story gets it back unchanged, and a story out of bounds is refused (spec/games.md)","requires":["games.read","games.write","games.story"]}
+{"send":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol":"1.0","client":{"name":"cnp-conformance","version":"1.0"}}}}
+{"expect":{"id":1,"result":{"capabilities":{"games":{"contract":"draft-1","story":true}}}}}
+{"send":{"jsonrpc":"2.0","id":2,"method":"games/save","params":{"game":{"id":"cnp-conformance-story","version":1,"white":"Morphy","black":"Duke Karl","result":"1-0","plies":4,"pgn":"[Event \"Paris\"]\n\n1. e4 e5 2. Nf3 d6 1-0\n","story":{"key":"3f2a9c41d07be5a2","author":"cnp-conformance","detail":"short","passages":[{"text":"White got the better of the opening."},{"text":"On move 2, Black's pawn went to d6.","at":3}]}}}}}
+{"expect":{"id":2,"result":{"id":"cnp-conformance-story","version":1,"plies":4,"createdAt":"$string","updatedAt":"$string"}}}
+{"send":{"jsonrpc":"2.0","id":3,"method":"games/get","params":{"id":"cnp-conformance-story"}}}
+{"expect":{"id":3,"result":{"game":{"id":"cnp-conformance-story","story":{"key":"3f2a9c41d07be5a2","author":"cnp-conformance","detail":"short","passages":[{"text":"White got the better of the opening."},{"text":"On move 2, Black's pawn went to d6.","at":3}]}},"createdAt":"$string","updatedAt":"$string"}}}
+{"comment":"A passage about a move the game does not have (the game has 4 plies, indexes 0 to 3) is out of bounds."}
+{"send":{"jsonrpc":"2.0","id":4,"method":"games/save","params":{"game":{"id":"cnp-conformance-story","version":2,"white":"Morphy","black":"Duke Karl","result":"1-0","plies":4,"pgn":"[Event \"Paris\"]\n\n1. e4 e5 2. Nf3 d6 1-0\n","story":{"key":"3f2a9c41d07be5a2","author":"cnp-conformance","detail":"short","passages":[{"text":"A move that was never played.","at":4}]}}}}}
+{"expect":{"id":4,"error":{"code":-32602}}}
+{"comment":"A story with no passages is out of bounds."}
+{"send":{"jsonrpc":"2.0","id":5,"method":"games/save","params":{"game":{"id":"cnp-conformance-story","version":2,"white":"Morphy","black":"Duke Karl","result":"1-0","plies":4,"pgn":"[Event \"Paris\"]\n\n1. e4 e5 2. Nf3 d6 1-0\n","story":{"key":"3f2a9c41d07be5a2","author":"cnp-conformance","detail":"short","passages":[]}}}}}
+{"expect":{"id":5,"error":{"code":-32602}}}
+{"send":{"jsonrpc":"2.0","id":6,"method":"shutdown"}}
+{"expect":{"id":6,"result":null}}
+{"send":{"jsonrpc":"2.0","method":"exit"}}
+{"expectExit":0}
