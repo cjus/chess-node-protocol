@@ -20,21 +20,23 @@ fn game() -> games::Game {
             times_ms: vec![[300_000, 300_000], [302_000, 300_000], [302_000, 298_500]],
         }),
         source: None,
+        story: None,
     }
 }
 
 #[test]
 fn the_capability_names_its_contract_and_older_nodes_have_none() {
-    let value = json!({"protocol":"1.0","node":{"name":"chessdb","version":"0.1","license":"LicenseRef-Proprietary"},"capabilities":{"preferences":{"read":true,"write":true},"games":{"read":true,"write":true,"search":true,"delete":true,"import":true,"source":true,"contract":"draft-1","future":1}},"limits":{"maxMessageBytes":65536}});
+    let value = json!({"protocol":"1.0","node":{"name":"chessdb","version":"0.1","license":"LicenseRef-Proprietary"},"capabilities":{"preferences":{"read":true,"write":true},"games":{"read":true,"write":true,"search":true,"delete":true,"import":true,"source":true,"story":true,"contract":"draft-1","future":1}},"limits":{"maxMessageBytes":65536}});
     let result: lifecycle::InitializeResult = serde_json::from_value(value).unwrap();
     let games = result.capabilities.games.unwrap();
     assert!(games.read && games.write && games.search && games.delete && games.import);
-    assert!(games.source);
+    assert!(games.source && games.story);
     assert_eq!(games.contract.as_deref(), Some(games::CONTRACT));
     // A node from before searching doesn't say it searches.
     let unsearched: games::Capabilities =
         serde_json::from_value(json!({"read":true,"write":true,"contract":"draft-1"})).unwrap();
     assert!(!unsearched.search && !unsearched.delete && !unsearched.import && !unsearched.source);
+    assert!(!unsearched.story);
     let older: lifecycle::InitializeResult = serde_json::from_value(
         json!({"protocol":"1.0","node":{"name":"chessdb","version":"0.1","license":"x"},"capabilities":{"preferences":{"read":true}}}),
     )
@@ -60,9 +62,97 @@ fn a_game_reads_as_the_spec_writes_it() {
         json!({"id":"a","version":1,"white":"A","black":"B","result":"1-0","plies":0,"pgn":"1-0"}),
     )
     .unwrap();
-    assert!(bare.players.is_none() && bare.clock.is_none() && bare.source.is_none());
+    assert!(
+        bare.players.is_none()
+            && bare.clock.is_none()
+            && bare.source.is_none()
+            && bare.story.is_none()
+    );
     assert_eq!(bare.validate(), Ok(()));
     assert!(!serde_json::to_string(&bare).unwrap().contains("source"));
+    assert!(!serde_json::to_string(&bare).unwrap().contains("story"));
+}
+
+#[test]
+fn a_game_keeps_its_story() {
+    let value = json!({"id":"a","version":1,"white":"A","black":"B","result":"1-0","plies":4,
+        "pgn":"1. e4 e5 2. Nf3 d6 1-0",
+        "story":{"key":"3f2a9c","author":"a model","detail":"short","passages":[
+            {"text":"White got the better of it."},
+            {"text":"On move 2, Black's pawn went to d6.","at":3}]}});
+    let read: games::Game = serde_json::from_value(value.clone()).unwrap();
+    let story = read.story.as_ref().unwrap();
+    assert_eq!(story.passages[0].at, None);
+    assert_eq!(story.passages[1].at, Some(3));
+    assert_eq!(read.validate(), Ok(()));
+    assert_eq!(serde_json::to_value(&read).unwrap(), value);
+}
+
+#[test]
+fn a_story_out_of_bounds_is_refused() {
+    let story = || games::Story {
+        key: "3f2a9c".into(),
+        author: "a model".into(),
+        detail: "short".into(),
+        passages: vec![games::Passage {
+            text: "White won.".into(),
+            at: Some(1),
+        }],
+    };
+    let mut ok = game();
+    ok.story = Some(story());
+    assert_eq!(ok.validate(), Ok(()));
+    let cases: [fn(&mut games::Story); 11] = [
+        |s| s.key = String::new(),
+        |s| s.key = "k".repeat(games::MAX_STORY_KEY_BYTES + 1),
+        |s| s.key = "a\nb".into(),
+        |s| s.author = String::new(),
+        |s| s.author = "a".repeat(games::MAX_STORY_AUTHOR_BYTES + 1),
+        |s| s.detail = "d".repeat(games::MAX_STORY_DETAIL_BYTES + 1),
+        |s| s.passages.clear(),
+        |s| s.passages = vec![s.passages[0].clone(); games::MAX_STORY_PASSAGES + 1],
+        |s| s.passages[0].text = String::new(),
+        |s| s.passages[0].text = "t".repeat(games::MAX_PASSAGE_BYTES + 1),
+        // The game has 2 moves, indexes 0 and 1: index 2 is one it hasn't.
+        |s| s.passages[0].at = Some(2),
+    ];
+    for (n, case) in cases.into_iter().enumerate() {
+        let mut bad = game();
+        let mut story = story();
+        case(&mut story);
+        bad.story = Some(story);
+        assert!(bad.validate().is_err(), "case {n} should be refused");
+    }
+    // All its passages together are past the story's text, though each is within its own.
+    let mut long = story();
+    long.passages = (0..8)
+        .map(|_| games::Passage {
+            text: "t".repeat(games::MAX_PASSAGE_BYTES),
+            at: None,
+        })
+        .collect();
+    let mut bad = game();
+    bad.story = Some(long);
+    assert!(bad.validate().is_err());
+}
+
+#[test]
+fn the_longest_story_beside_the_longest_pgn_fits_a_game() {
+    let mut big = game();
+    big.clock = None;
+    big.pgn = "e".repeat(games::MAX_PGN_BYTES);
+    big.story = Some(games::Story {
+        key: "k".repeat(games::MAX_STORY_KEY_BYTES),
+        author: "a".repeat(games::MAX_STORY_AUTHOR_BYTES),
+        detail: "d".repeat(games::MAX_STORY_DETAIL_BYTES),
+        passages: (0..games::MAX_STORY_PASSAGES)
+            .map(|_| games::Passage {
+                text: "t".repeat(games::MAX_STORY_TEXT_BYTES / games::MAX_STORY_PASSAGES),
+                at: Some(0),
+            })
+            .collect(),
+    });
+    assert_eq!(big.validate(), Ok(()));
 }
 
 #[test]
@@ -266,6 +356,7 @@ fn imported(id: &str, pgn_bytes: usize) -> games::Game {
         players: None,
         clock: None,
         source: None,
+        story: None,
     }
 }
 

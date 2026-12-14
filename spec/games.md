@@ -19,12 +19,12 @@ Initialize's `capabilities` names the domain, with its contract:
 
 ```json
 {"capabilities": {"games": {"read": true, "write": true, "search": true, "delete": true,
- "import": true, "source": true, "contract": "draft-1"}}}
+ "import": true, "source": true, "story": true, "contract": "draft-1"}}}
 ```
 
 `read` offers `games/list` and `games/get`, `write` offers `games/save`, `search` says
 that `games/list` takes a `query`, `delete` offers `games/delete`, `import` offers
-`games/import`, and `source` says that the node keeps a game's `source`. A missing switch is false: a node without `search` ignores
+`games/import`, `source` says that the node keeps a game's `source`, and `story` that it keeps a game's `story`. A missing switch is false: a node without `search` ignores
 a query, as it ignores any unknown field, and lists every game, so a client sends a query only
 to a node that searches. A client sends
 games requests only to a node whose `contract` is `draft-1`, and a node serving games reads
@@ -59,6 +59,7 @@ them with Method not found (-32601), as CNP does for any domain it doesn't serve
 | `players` | Optional: who played each side, `human` or `engine` | |
 | `clock` | Optional: the time control as the client writes it, and each side's time left in milliseconds in every position from the start | control 1–32 bytes; `plies` + 1 pairs; each at most 360,000,000 (100 hours) |
 | `source` | Optional: the text the client read the game from, such as a PGN file's, unchanged | 1–32,768 bytes |
+| `story` | Optional: a prose account of the game, kept beside it | See below |
 
 A client that reads a game from a file, such as an imported PGN, may send that text as its
 `source`, beside the `pgn` it writes. If the client's reader dropped something it didn't
@@ -68,6 +69,30 @@ it again. A node whose capability says `source` keeps it as it came and gives it
 the field, as it ignores any unknown field. The source counts towards the game's size like
 any other field, so a `pgn` and a `source` both near their bounds don't fit together: a
 client sends the source only when the game still fits.
+
+A client may keep a **story** of a game: a few passages of prose about it, each optionally about
+one of its moves. The node keeps it as it came and gives it back with `games/get`, and checks
+only its shape and size; a node whose capability says `story` keeps it, and a node without it
+ignores the field, as it ignores any unknown field.
+
+```json
+{"story": {"key": "3f2a9c41d07be5a2", "author": "a model's name", "detail": "short",
+ "passages": [{"text": "White got the better of the opening."},
+              {"text": "On move 2, Black's pawn went to d6.", "at": 3}]}}
+```
+
+| Field | What it is | Bounds |
+| --- | --- | --- |
+| `key` | A fingerprint of what the client wrote the story from, as the client makes it. The node never reads it: the client compares it with the game it holds later, and a story whose key no longer matches is one the game has outgrown | 1–64 bytes, no control characters |
+| `author` | What wrote the story, as the client names it | 1–128 bytes, no control characters |
+| `detail` | How long it was asked to be, as the client writes it, like `short` | 1–32 bytes, no control characters |
+| `passages` | The story in the order it is read | 1–64 passages, at most 12,288 bytes of `text` together |
+
+A passage has a `text` of 1–2,048 bytes, and optionally `at`: the move it is about, as the
+index of its ply, where 0 is the game's first move (White's), below the game's `plies`. A
+passage with no `at` is about the game as a whole. A story is saved with its game: saving the
+game again without it drops it, as it does any optional field, so a client that keeps a story
+sends it with every save of the game it belongs to.
 
 The whole game, as JSON, is at most 61,440 bytes, so that it and the envelope of a `games/get`
 answer fit a 64 KiB message. A game outside these bounds is refused with Invalid params
@@ -207,6 +232,9 @@ Draft 1 grows only by optional fields and capabilities, which older nodes and cl
 
 - 2026-10-29: `source`, the text a game was read from, and the `source` capability
   (cjus/chessgui#232).
+
+- 2026-12-14: `story`, a prose account of a game, and the `story` capability
+  (cjus/chessgui#1470).
 
 ## Not in draft 1
 
