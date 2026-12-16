@@ -21,6 +21,12 @@
 //! or in one of the values of the PGN's tags, such as its event, site or date ([`matches()`]).
 //! The moves aren't searched.
 //!
+//! **Filtering.** A node that filters ([`Capabilities::filter`]) also lists only the games a
+//! [`Filter`] admits ([`ListParams::filter`]): by the side a person played and how it went for
+//! them, by the year and the opening the PGN's tags give, and by the rating of the person's
+//! opponent ([`Filter::admits`]). It reads [`Game::players`] and the PGN's tags only, so a
+//! node needs no chess for it.
+//!
 //! **Importing.** A file of games can hold thousands, and a node commits each save durably
 //! (chessdb waits for the disk), so a save each would take minutes. [`Import`] saves up to
 //! [`MAX_IMPORT_GAMES`] in one commit, each as [`Save`] would, and answers what it did with
@@ -93,6 +99,12 @@ pub const DEFAULT_LIST_LIMIT: u32 = 20;
 pub const MAX_LIST_LIMIT: u32 = 100;
 /// The longest query, in bytes.
 pub const MAX_QUERY_BYTES: usize = 128;
+/// The longest [`Filter::opening`], in bytes.
+pub const MAX_OPENING_BYTES: usize = 64;
+/// The years a [`Filter`] may name, `from` and `to`: four digits, as a PGN's `Date` writes them.
+pub const FILTER_YEARS: std::ops::RangeInclusive<u32> = 1..=9999;
+/// The ratings a [`Filter::min_opponent_rating`] may name.
+pub const FILTER_RATINGS: std::ops::RangeInclusive<u32> = 1..=4000;
 /// The most games one [`Import`] saves.
 pub const MAX_IMPORT_GAMES: usize = 100;
 /// The most bytes an [`Import`]'s games take together, each counted as JSON as
@@ -134,6 +146,10 @@ pub struct Capabilities {
     /// without it ignores the field, as it ignores any unknown field.
     #[serde(default)]
     pub story: bool,
+    /// `games/list` takes a [`ListParams::filter`]. A node without it ignores the filter and
+    /// lists every game, so a client sends one only to a node that filters.
+    #[serde(default)]
+    pub filter: bool,
     /// The contract the node implements, [`CONTRACT`]; absent means don't send games
     /// requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -378,6 +394,12 @@ pub fn matches(query: &str, white: &str, black: &str, pgn: &str) -> bool {
 /// `[Event "Solrac game"]`, unescaped (`\"` and `\\`). They end where the moves start; a
 /// malformed pair ends them too.
 pub fn tag_values(pgn: &str) -> Vec<String> {
+    tags(pgn).into_iter().map(|(_, value)| value).collect()
+}
+
+/// The tag pairs at the head of `pgn`, each its name and its value as [`tag_values`] reads
+/// it: `("Event", "Solrac game")` from `[Event "Solrac game"]`.
+pub fn tags(pgn: &str) -> Vec<(String, String)> {
     let mut values = Vec::new();
     let mut chars = pgn.chars().peekable();
     loop {
@@ -386,10 +408,12 @@ pub fn tag_values(pgn: &str) -> Vec<String> {
             return values;
         }
         // The tag's name, up to its value's opening quote.
+        let mut name = String::new();
         loop {
             match chars.next() {
                 Some('"') => break,
                 Some(']') | None => return values,
+                Some(c) if !c.is_whitespace() => name.push(c),
                 Some(_) => {}
             }
         }
@@ -402,12 +426,211 @@ pub fn tag_values(pgn: &str) -> Vec<String> {
                 None => return values,
             }
         }
-        values.push(value);
+        values.push((name, value));
         // Up to the pair's closing bracket.
         if !chars.by_ref().any(|c| c == ']') {
             return values;
         }
     }
+}
+
+/// A side of the board, for a [`Filter`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Side {
+    /// White.
+    White,
+    /// Black.
+    Black,
+}
+
+/// How a game went for one side, for a [`Filter`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Outcome {
+    /// The side won.
+    Win,
+    /// A draw.
+    Draw,
+    /// The side lost.
+    Loss,
+}
+
+/// What a filtered list keeps ([`ListParams::filter`]): each field is optional, and a game is
+/// listed when it passes every one given. An empty filter keeps every game.
+///
+/// **A person's side.** `side`, `outcome` and `minOpponentRating` are about a side a person
+/// played: one whose [`Game::players`] is [`Player::Human`]. A game passes them when one such
+/// side passes all three: it is `side`, its outcome is `outcome`, and its opponent's rating
+/// (the other side's `WhiteElo` or `BlackElo` tag, a whole number) is at least
+/// `minOpponentRating`. A game without `players`, such as one imported from a file, has no
+/// person's side, so a filter that names any of the three leaves it out.
+///
+/// **The PGN's tags.** `fromYear` and `toYear` read the year that starts the `Date` tag (four
+/// digits; `????` is unknown): a game whose year is unknown is left out once either is given.
+/// `opening` is an ECO code or its start (a letter A to E and up to two digits, such as `B9`),
+/// which the `ECO` tag must start with, ignoring case; or else words, each of which, ignoring
+/// case, is part of the `Opening` tag or the `Variation` tag.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Filter {
+    /// Only the games where a person played this side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<Side>,
+    /// Only the games that went this way for a person's side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Outcome>,
+    /// Only the games played in this year or later ([`FILTER_YEARS`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_year: Option<u32>,
+    /// Only the games played in this year or earlier ([`FILTER_YEARS`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_year: Option<u32>,
+    /// Only the games of this opening: an ECO code's start, or words of its name
+    /// (1 to [`MAX_OPENING_BYTES`] bytes, no control characters, at least one word).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening: Option<String>,
+    /// Only the games where a person's opponent was rated at least this ([`FILTER_RATINGS`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_opponent_rating: Option<u32>,
+}
+
+impl Filter {
+    /// Whether the filter keeps every game: no field is given.
+    pub fn is_empty(&self) -> bool {
+        *self == Filter::default()
+    }
+
+    /// Checks the filter's bounds: a node answers one out of them with Invalid params.
+    pub fn validate(&self) -> Result<(), String> {
+        for year in [self.from_year, self.to_year].into_iter().flatten() {
+            if !FILTER_YEARS.contains(&year) {
+                return Err(format!(
+                    "a filter's year is {} to {}",
+                    FILTER_YEARS.start(),
+                    FILTER_YEARS.end()
+                ));
+            }
+        }
+        if let Some(rating) = self.min_opponent_rating
+            && !FILTER_RATINGS.contains(&rating)
+        {
+            return Err(format!(
+                "a filter's rating is {} to {}",
+                FILTER_RATINGS.start(),
+                FILTER_RATINGS.end()
+            ));
+        }
+        if let Some(opening) = &self.opening
+            && !(valid_text(opening, MAX_OPENING_BYTES)
+                && opening.split_whitespace().next().is_some())
+        {
+            return Err(format!(
+                "a filter's opening is 1 to {MAX_OPENING_BYTES} bytes, with a word"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether a game whose result is `result`, played by `players`, with `pgn`, passes the
+    /// filter ([`Filter`] says how).
+    pub fn admits(&self, result: GameResult, players: Option<&Players>, pgn: &str) -> bool {
+        let tags = tags(pgn);
+        let tag = |name: &str| {
+            tags.iter()
+                .find(|(tag, _)| tag == name)
+                .map(|(_, value)| value.as_str())
+        };
+        if self.from_year.is_some() || self.to_year.is_some() {
+            let year = tag("Date").and_then(year_of);
+            let Some(year) = year else {
+                return false;
+            };
+            if self.from_year.is_some_and(|from| year < from)
+                || self.to_year.is_some_and(|to| year > to)
+            {
+                return false;
+            }
+        }
+        if let Some(opening) = &self.opening
+            && !opening_matches(opening, tag("ECO"), [tag("Opening"), tag("Variation")])
+        {
+            return false;
+        }
+        if self.side.is_none() && self.outcome.is_none() && self.min_opponent_rating.is_none() {
+            return true;
+        }
+        let Some(players) = players else {
+            return false;
+        };
+        [
+            (Side::White, players.white, tag("BlackElo")),
+            (Side::Black, players.black, tag("WhiteElo")),
+        ]
+        .into_iter()
+        .any(|(side, player, opponent_elo)| {
+            player == Player::Human
+                && self.side.is_none_or(|wanted| wanted == side)
+                && self
+                    .outcome
+                    .is_none_or(|wanted| outcome_for(result, side) == Some(wanted))
+                && self.min_opponent_rating.is_none_or(|least| {
+                    opponent_elo
+                        .and_then(|elo| elo.trim().parse::<u32>().ok())
+                        .is_some_and(|elo| elo >= least)
+                })
+        })
+    }
+}
+
+/// The year that starts a PGN date, `1993` from `1993.09.??`, if its four digits are known.
+fn year_of(date: &str) -> Option<u32> {
+    let digits = date.get(..4)?;
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// How `result` went for `side`; `None` for a game not over.
+fn outcome_for(result: GameResult, side: Side) -> Option<Outcome> {
+    Some(match (result, side) {
+        (GameResult::Drawn, _) => Outcome::Draw,
+        (GameResult::WhiteWon, Side::White) | (GameResult::BlackWon, Side::Black) => Outcome::Win,
+        (GameResult::WhiteWon, Side::Black) | (GameResult::BlackWon, Side::White) => Outcome::Loss,
+        (GameResult::Unfinished, _) => return None,
+    })
+}
+
+/// The longest ECO code: a letter and two digits.
+const ECO_LENGTH: usize = 3;
+
+/// Whether `wanted` is an ECO code or its start: a letter A to E, then up to two digits.
+fn is_eco(wanted: &str) -> bool {
+    let mut chars = wanted.chars();
+    chars
+        .next()
+        .is_some_and(|letter| ('A'..='E').contains(&letter.to_ascii_uppercase()))
+        && wanted.len() <= ECO_LENGTH
+        && chars.all(|c| c.is_ascii_digit())
+}
+
+/// Whether a game whose `ECO` tag is `eco` and whose opening's names are `names` is the
+/// opening `wanted` ([`Filter::opening`]).
+fn opening_matches(wanted: &str, eco: Option<&str>, names: [Option<&str>; 2]) -> bool {
+    let wanted = wanted.trim();
+    if is_eco(wanted) {
+        return eco.is_some_and(|eco| {
+            eco.trim()
+                .to_ascii_uppercase()
+                .starts_with(&wanted.to_ascii_uppercase())
+        });
+    }
+    let names: Vec<String> = names.into_iter().flatten().map(str::to_lowercase).collect();
+    wanted.split_whitespace().all(|word| {
+        let word = word.to_lowercase();
+        names.iter().any(|name| name.contains(&word))
+    })
 }
 
 fn valid_text(text: &str, max: usize) -> bool {
@@ -469,6 +692,11 @@ pub struct ListParams {
     /// every game. Sent only to a node that searches ([`Capabilities::search`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
+    /// Only the games this admits ([`Filter::admits`], [`Filter::validate`]), with the query
+    /// if there is one too. Missing for every game. Sent only to a node that filters
+    /// ([`Capabilities::filter`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<Filter>,
 }
 
 /// [`ListParams`] as they are read, from an object or from nothing.
@@ -480,6 +708,8 @@ struct ListFields {
     after: Option<String>,
     #[serde(default)]
     query: Option<String>,
+    #[serde(default)]
+    filter: Option<Filter>,
 }
 
 impl From<Option<ListFields>> for ListParams {
@@ -489,6 +719,7 @@ impl From<Option<ListFields>> for ListParams {
             limit: fields.limit,
             after: fields.after,
             query: fields.query,
+            filter: fields.filter,
         }
     }
 }

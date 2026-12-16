@@ -190,6 +190,7 @@ fn requests_round_trip_through_their_methods() {
         limit: Some(5),
         after: Some("cursor".into()),
         query: Some("Carlsen 2019".into()),
+        filter: None,
     };
     assert_eq!(
         serde_json::to_value(&page).unwrap(),
@@ -451,4 +452,172 @@ fn a_batcher_keeps_the_order_and_each_batch_within_the_bounds() {
         .collect();
     assert_eq!(order, sent);
     assert!(games::Batcher::default().finish().is_none());
+}
+
+/// A game's tags for the filter's tests: Najdorf, 1996, Black rated 2700.
+const FILTERED_PGN: &str = "[Event \"Linares\"]\n[Date \"1996.02.??\"]\n[White \"Me\"]\n\
+    [Black \"Kasparov\"]\n[BlackElo \"2700\"]\n[WhiteElo \"1500\"]\n[ECO \"B90\"]\n\
+    [Opening \"Sicilian\"]\n[Variation \"Najdorf\"]\n\n1. e4 c5 1-0\n";
+
+fn human_white() -> games::Players {
+    games::Players {
+        white: games::Player::Human,
+        black: games::Player::Engine,
+    }
+}
+
+#[test]
+fn a_filter_reads_as_the_spec_writes_it_and_keeps_within_its_bounds() {
+    let params: games::ListParams = serde_json::from_str(
+        r#"{"filter": {"side": "white", "outcome": "win", "fromYear": 1990, "toYear": 1999,
+            "opening": "B9", "minOpponentRating": 2400}}"#,
+    )
+    .unwrap();
+    let filter = params.filter.unwrap();
+    assert_eq!(filter.side, Some(games::Side::White));
+    assert_eq!(filter.outcome, Some(games::Outcome::Win));
+    assert_eq!((filter.from_year, filter.to_year), (Some(1990), Some(1999)));
+    assert_eq!(filter.opening.as_deref(), Some("B9"));
+    assert_eq!(filter.min_opponent_rating, Some(2400));
+    assert!(filter.validate().is_ok());
+    assert!(games::Filter::default().is_empty());
+    // An empty filter is written as nothing of its own.
+    assert_eq!(
+        serde_json::to_string(&games::Filter::default()).unwrap(),
+        "{}"
+    );
+    for bad in [
+        games::Filter {
+            from_year: Some(0),
+            ..Default::default()
+        },
+        games::Filter {
+            to_year: Some(10_000),
+            ..Default::default()
+        },
+        games::Filter {
+            min_opponent_rating: Some(0),
+            ..Default::default()
+        },
+        games::Filter {
+            opening: Some("  ".into()),
+            ..Default::default()
+        },
+        games::Filter {
+            opening: Some("x".repeat(games::MAX_OPENING_BYTES + 1)),
+            ..Default::default()
+        },
+    ] {
+        assert!(bad.validate().is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn a_filter_keeps_a_persons_side_its_outcome_and_opponent() {
+    let admits = |filter: games::Filter, result, players: Option<&games::Players>| {
+        filter.admits(result, players, FILTERED_PGN)
+    };
+    let won = games::GameResult::WhiteWon;
+    let players = human_white();
+    let side = |side| games::Filter {
+        side: Some(side),
+        ..Default::default()
+    };
+    let outcome = |outcome| games::Filter {
+        outcome: Some(outcome),
+        ..Default::default()
+    };
+    assert!(admits(side(games::Side::White), won, Some(&players)));
+    assert!(!admits(side(games::Side::Black), won, Some(&players)));
+    assert!(admits(outcome(games::Outcome::Win), won, Some(&players)));
+    assert!(!admits(outcome(games::Outcome::Loss), won, Some(&players)));
+    assert!(admits(
+        outcome(games::Outcome::Loss),
+        games::GameResult::BlackWon,
+        Some(&players)
+    ));
+    assert!(admits(
+        outcome(games::Outcome::Draw),
+        games::GameResult::Drawn,
+        Some(&players)
+    ));
+    // A game not over went no way.
+    assert!(!admits(
+        outcome(games::Outcome::Win),
+        games::GameResult::Unfinished,
+        Some(&players)
+    ));
+    // The opponent's rating is the other side's tag: Black's 2700 for the person at White.
+    let rated = |least| games::Filter {
+        min_opponent_rating: Some(least),
+        ..Default::default()
+    };
+    assert!(admits(rated(2700), won, Some(&players)));
+    assert!(!admits(rated(2701), won, Some(&players)));
+    // One side passes all three: two people, and the side that won is White.
+    let both = games::Players {
+        white: games::Player::Human,
+        black: games::Player::Human,
+    };
+    let black_won = games::Filter {
+        side: Some(games::Side::Black),
+        outcome: Some(games::Outcome::Win),
+        ..Default::default()
+    };
+    assert!(!admits(black_won.clone(), won, Some(&both)));
+    assert!(admits(outcome(games::Outcome::Loss), won, Some(&both)));
+    // No person's side: a game read from a file, or two engines.
+    assert!(!admits(side(games::Side::White), won, None));
+    let engines = games::Players {
+        white: games::Player::Engine,
+        black: games::Player::Engine,
+    };
+    assert!(!admits(outcome(games::Outcome::Win), won, Some(&engines)));
+    // The empty filter, and one only about the tags, keep a game without players.
+    assert!(admits(games::Filter::default(), won, None));
+}
+
+#[test]
+fn a_filter_keeps_a_year_and_an_opening_from_the_tags() {
+    let admits = |filter: games::Filter, pgn| filter.admits(games::GameResult::Drawn, None, pgn);
+    let years = |from, to| games::Filter {
+        from_year: from,
+        to_year: to,
+        ..Default::default()
+    };
+    assert!(admits(years(Some(1996), Some(1996)), FILTERED_PGN));
+    assert!(admits(years(None, Some(2000)), FILTERED_PGN));
+    assert!(!admits(years(Some(1997), None), FILTERED_PGN));
+    // A year not known is left out once a year is given.
+    assert!(!admits(years(Some(1), None), "[Date \"????.??.??\"]\n\n*"));
+    assert!(!admits(years(None, Some(9999)), "1. e4 *"));
+    let opening = |text: &str| games::Filter {
+        opening: Some(text.into()),
+        ..Default::default()
+    };
+    // An ECO code's start, ignoring case.
+    for eco in ["B90", "b9", "B", " B9 "] {
+        assert!(admits(opening(eco), FILTERED_PGN), "{eco}");
+    }
+    assert!(!admits(opening("B91"), FILTERED_PGN));
+    assert!(!admits(opening("C"), FILTERED_PGN));
+    // Else words of the Opening and the Variation tags.
+    assert!(admits(opening("sicilian najdorf"), FILTERED_PGN));
+    assert!(admits(opening("NAJD"), FILTERED_PGN));
+    assert!(!admits(opening("najdorf dragon"), FILTERED_PGN));
+    // A word only in another tag isn't the opening.
+    assert!(!admits(opening("linares"), FILTERED_PGN));
+    // No ECO tag: no code matches.
+    assert!(!admits(opening("B9"), "[Opening \"Sicilian\"]\n\n*"));
+}
+
+#[test]
+fn the_tags_are_read_with_their_names() {
+    assert_eq!(
+        games::tags("[Event \"A\"]\n[ECO \"B90\"]\n\n1. e4 *"),
+        [
+            ("Event".to_string(), "A".to_string()),
+            ("ECO".to_string(), "B90".to_string())
+        ]
+    );
 }
