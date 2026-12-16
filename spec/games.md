@@ -19,14 +19,14 @@ Initialize's `capabilities` names the domain, with its contract:
 
 ```json
 {"capabilities": {"games": {"read": true, "write": true, "search": true, "delete": true,
- "import": true, "source": true, "story": true, "contract": "draft-1"}}}
+ "import": true, "source": true, "story": true, "filter": true, "contract": "draft-1"}}}
 ```
 
 `read` offers `games/list` and `games/get`, `write` offers `games/save`, `search` says
 that `games/list` takes a `query`, `delete` offers `games/delete`, `import` offers
-`games/import`, `source` says that the node keeps a game's `source`, and `story` that it keeps a game's `story`. A missing switch is false: a node without `search` ignores
+`games/import`, `source` says that the node keeps a game's `source`, `story` that it keeps a game's `story`, and `filter` that `games/list` takes a `filter`. A missing switch is false: a node without `search` ignores
 a query, as it ignores any unknown field, and lists every game, so a client sends a query only
-to a node that searches. A client sends
+to a node that searches; the same goes for a filter and `filter`. A client sends
 games requests only to a node whose `contract` is `draft-1`, and a node serving games reads
 messages of at least 64 KiB (`limits.maxMessageBytes` of 65,536 or more), which the bounds
 below are made for. A node without the domain answers
@@ -155,6 +155,36 @@ of White's or Black's name or of the value of one of the tag pairs that start it
 The moves, and their comments, aren't searched. A query out of bounds is Invalid params.
 `cnp::games::matches` is the rule as code.
 
+A **filter**, for a node that filters, lists only the games it keeps, with the query if there
+is one too. Each field is optional, and a game is listed when it passes every one given:
+
+```json
+{"filter": {"side": "white", "outcome": "win", "fromYear": 1990, "toYear": 1999,
+ "opening": "B9", "minOpponentRating": 2400}}
+```
+
+| Field | Keeps the games | Bounds |
+| --- | --- | --- |
+| `side` | where a person played this side: `white` or `black` | |
+| `outcome` | that went this way for a person's side: `win`, `draw` or `loss` | |
+| `fromYear`, `toYear` | played in this year or later, or earlier | 1–9999 |
+| `opening` | of this opening (below) | 1–64 bytes, no control characters, a word |
+| `minOpponentRating` | where a person's opponent was rated at least this | 1–4000 |
+
+- **A person's side** is one whose `players` is `human`. `side`, `outcome` and
+  `minOpponentRating` are about one such side, and a game passes them when one person's side
+  passes all three given: it is `side`, the game went `outcome` for it (a game not over went
+  no way), and its opponent's rating, the other side's `WhiteElo` or `BlackElo` tag read as a
+  whole number, is at least `minOpponentRating`. A game without `players`, such as one read
+  from a file, has no person's side, so a filter with any of the three leaves it out.
+- **The year** is the four digits that start the `Date` tag. A game whose year isn't known
+  (no tag, or `????`) is left out once `fromYear` or `toYear` is given.
+- **`opening`** is either an ECO code or its start, a letter `A` to `E` and up to two digits
+  (`B90`, `B9`, `C`), which the `ECO` tag must start with, ignoring case; or words, each of
+  which, ignoring case, is part of the `Opening` or the `Variation` tag.
+
+A filter out of bounds is Invalid params. `cnp::games::Filter::admits` is the rule as code.
+
 ### `games/get`
 
 ```json
@@ -235,6 +265,9 @@ Draft 1 grows only by optional fields and capabilities, which older nodes and cl
 
 - 2026-12-14: `story`, a prose account of a game, and the `story` capability
   (cjus/chessgui#1470).
+
+- 2026-12-16: `games/list`'s `filter`, by a person's side and how it went, the year, the
+  opening and the opponent's rating, and the `filter` capability (cjus/chessgui#1571).
 
 ## Not in draft 1
 

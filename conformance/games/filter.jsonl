@@ -1,0 +1,26 @@
+{"session":"games-filter","description":"draft-1 games: a filter lists only the games a person's side, the year and the opening of the PGN's tags let through (spec/games.md, games/list)","requires":["games.read","games.write","games.filter"]}
+{"send":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol":"1.0","client":{"name":"cnp-conformance","version":"1.0"}}}}
+{"expect":{"id":1,"result":{"capabilities":{"games":{"contract":"draft-1","filter":true}}}}}
+{"send":{"jsonrpc":"2.0","id":2,"method":"games/save","params":{"game":{"id":"cnp-conformance-filter","version":1,"white":"Cnpfilter Person","black":"Engine","result":"1-0","plies":2,"pgn":"[Event \"Cnpfilter\"]\n[Date \"1996.02.??\"]\n[White \"Cnpfilter Person\"]\n[Black \"Engine\"]\n[BlackElo \"2700\"]\n[ECO \"B90\"]\n[Opening \"Sicilian\"]\n[Variation \"Najdorf\"]\n\n1. e4 c5 1-0\n","players":{"white":"human","black":"engine"}}}}}
+{"expect":{"id":2,"result":{"id":"cnp-conformance-filter","version":1}}}
+{"comment":"A person's side, how it went for them and their opponent's rating, the year and the opening, together."}
+{"send":{"jsonrpc":"2.0","id":3,"method":"games/list","params":{"filter":{"side":"white","outcome":"win","fromYear":1996,"toYear":1996,"opening":"b9","minOpponentRating":2700}}}}
+{"expect":{"id":3,"result":{"games":[{"id":"cnp-conformance-filter"}],"next":"$absent"}}}
+{"send":{"jsonrpc":"2.0","id":4,"method":"games/list","params":{"filter":{"opening":"sicilian najdorf"}}}}
+{"expect":{"id":4,"result":{"games":[{"id":"cnp-conformance-filter"}]}}}
+{"comment":"Any field it fails leaves it out."}
+{"send":{"jsonrpc":"2.0","id":5,"method":"games/list","params":{"filter":{"side":"black","opening":"B90"}}}}
+{"expect":{"id":5,"result":{"games":[]}}}
+{"send":{"jsonrpc":"2.0","id":6,"method":"games/list","params":{"filter":{"outcome":"loss","opening":"B90"}}}}
+{"expect":{"id":6,"result":{"games":[]}}}
+{"send":{"jsonrpc":"2.0","id":7,"method":"games/list","params":{"filter":{"fromYear":1997,"opening":"B90"}}}}
+{"expect":{"id":7,"result":{"games":[]}}}
+{"send":{"jsonrpc":"2.0","id":8,"method":"games/list","params":{"filter":{"minOpponentRating":2701,"opening":"B90"}}}}
+{"expect":{"id":8,"result":{"games":[]}}}
+{"comment":"A filter out of bounds is refused."}
+{"send":{"jsonrpc":"2.0","id":9,"method":"games/list","params":{"filter":{"fromYear":0}}}}
+{"expect":{"id":9,"error":{"code":-32602}}}
+{"send":{"jsonrpc":"2.0","id":10,"method":"shutdown"}}
+{"expect":{"id":10,"result":null}}
+{"send":{"jsonrpc":"2.0","method":"exit"}}
+{"expectExit":0}
