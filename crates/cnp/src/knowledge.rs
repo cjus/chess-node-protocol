@@ -7,7 +7,8 @@
 //! to, and [`CancelImport`] stops one. [`KnowledgeUsage`] and [`RemoveImport`] keep the
 //! knowledge within a disk limit the client sets: how much the node's knowledge takes, and an
 //! import's knowledge taken out again. The read half: [`FindPuzzles`] by theme and rating (easiest
-//! first, or from a random point, and only the reliable ones if asked), [`FindPuzzleFacets`]
+//! first, or from a random point, and only the reliable ones if asked, or by their identities),
+//! [`FindPuzzleFacets`]
 //! for how many there are of each theme and rating band, [`FindAnalyses`] of a position, and
 //! [`FindExercises`] by theme, each from complete imports only and naming its [`Source`]s.
 //! Beside them, [`NameOpening`] names the opening of a line of moves from the node's own list
@@ -85,6 +86,10 @@ pub struct Capabilities {
     /// to a node that doesn't offer it.
     #[serde(default)]
     pub puzzle_filters: bool,
+    /// `knowledge/puzzles` takes `ids`. Needs [`Capabilities::read`] only. A client sends it
+    /// to no node that doesn't offer it.
+    #[serde(default)]
+    pub puzzle_ids: bool,
     /// `knowledge/usage` and `knowledge/remove` are available. A client sends neither to a
     /// node that doesn't offer it.
     #[serde(default)]
@@ -444,6 +449,16 @@ pub fn valid_opening(text: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+/// The longest a puzzle's identity is, in bytes.
+pub const MAX_PUZZLE_ID_BYTES: usize = 32;
+
+/// Whether `text` is a puzzle's identity as the source writes it: 1 to [`MAX_PUZZLE_ID_BYTES`]
+/// letters and digits, as Lichess's `00sHx`.
+pub fn valid_puzzle_id(text: &str) -> bool {
+    (1..=MAX_PUZZLE_ID_BYTES).contains(&text.len())
+        && text.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
 /// Checks a read's `limit`, `after` and `theme`, or says what is wrong.
 fn valid_page(
     limit: Option<u32>,
@@ -539,6 +554,12 @@ pub struct PuzzlesParams {
     /// [`Capabilities::puzzle_filters`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub daily: Option<bool>,
+    /// Only these puzzles, by the source's identity, in this order: 1 to [`MAX_LIMIT`] of
+    /// them, each valid by [`valid_puzzle_id`]. An identity the node has no puzzle for is left
+    /// out of the answer. It stands alone: no other field goes with it. Needs
+    /// [`Capabilities::puzzle_ids`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ids: Option<Vec<String>>,
 }
 
 /// [`PuzzlesParams`] as they are read, from an object or from nothing.
@@ -565,6 +586,8 @@ struct PuzzlesFields {
     opening: Option<String>,
     #[serde(default)]
     daily: Option<bool>,
+    #[serde(default)]
+    ids: Option<Vec<String>>,
 }
 
 impl From<Option<PuzzlesFields>> for PuzzlesParams {
@@ -581,6 +604,7 @@ impl From<Option<PuzzlesFields>> for PuzzlesParams {
             quality: f.quality,
             opening: f.opening,
             daily: f.daily,
+            ids: f.ids,
         }
     }
 }
@@ -589,6 +613,24 @@ impl PuzzlesParams {
     /// Checks the params' shapes, or says what is wrong.
     pub fn validate(&self) -> Result<(), String> {
         valid_page(self.limit, &self.after, &self.theme)?;
+        if let Some(ids) = &self.ids {
+            if !(1..=MAX_LIMIT as usize).contains(&ids.len()) {
+                return Err(format!("ids are 1 to {MAX_LIMIT}"));
+            }
+            if ids.iter().any(|id| !valid_puzzle_id(id)) {
+                return Err(format!(
+                    "an id is 1 to {MAX_PUZZLE_ID_BYTES} letters and digits"
+                ));
+            }
+            let alone = PuzzlesParams {
+                ids: self.ids.clone(),
+                ..Default::default()
+            };
+            if *self != alone {
+                return Err("ids stand alone: no other field goes with them".into());
+            }
+            return Ok(());
+        }
         if self.seed.is_some() && self.order != Some(Order::Random) {
             return Err("a seed is for order random".into());
         }

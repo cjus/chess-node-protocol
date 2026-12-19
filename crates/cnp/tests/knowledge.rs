@@ -204,7 +204,10 @@ fn the_specs_json_examples_are_valid() {
         } else if value.get("exercises").is_some() {
             let r: knowledge::ExercisesResult = serde_json::from_value(value).unwrap();
             assert_eq!(r.exercises[0].candidates[0].uci, "f4f5");
-        } else if value.get("minRating").is_some() || value.get("daily").is_some() {
+        } else if value.get("minRating").is_some()
+            || value.get("daily").is_some()
+            || value.get("ids").is_some()
+        {
             serde_json::from_value::<knowledge::PuzzlesParams>(value)
                 .unwrap()
                 .validate()
@@ -657,4 +660,83 @@ fn an_opening_name_answer_leaves_out_what_it_hasnt() {
         serde_json::to_value(&unnamed).unwrap(),
         json!({"position": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"})
     );
+}
+
+#[test]
+fn the_ids_capability_is_its_own_switch_and_older_nodes_lack_it() {
+    let c: knowledge::Capabilities =
+        serde_json::from_value(json!({"read":true,"puzzleSelection":true,"contract":"draft-1"}))
+            .unwrap();
+    assert!(!c.puzzle_ids);
+    let c: knowledge::Capabilities =
+        serde_json::from_value(json!({"read":true,"puzzleIds":true,"contract":"draft-1"})).unwrap();
+    assert!(c.puzzle_ids && !c.puzzle_selection);
+    assert_eq!(serde_json::to_value(&c).unwrap()["puzzleIds"], json!(true));
+}
+
+#[test]
+fn ids_are_written_only_when_asked_for_and_stand_alone() {
+    let p: knowledge::PuzzlesParams =
+        serde_json::from_value(json!({"ids":["00008","00sHx"]})).unwrap();
+    assert_eq!(p.ids.as_deref().map(<[String]>::len), Some(2));
+    assert!(p.validate().is_ok());
+    assert_eq!(
+        serde_json::to_value(&p).unwrap(),
+        json!({"ids":["00008","00sHx"]})
+    );
+    // None of the other fields goes with them, as one or more.
+    for with in [
+        json!({"theme":"fork"}),
+        json!({"minRating":1000}),
+        json!({"maxRating":1000}),
+        json!({"after":"p.1"}),
+        json!({"limit":5}),
+        json!({"order":"easiest"}),
+        json!({"order":"random","seed":1}),
+        json!({"quality":"reliable"}),
+        json!({"opening":"Sicilian_Defense"}),
+        json!({"daily":true}),
+        json!({"daily":false}),
+    ] {
+        let mut value = json!({"ids":["00008"]});
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(with.as_object().unwrap().clone());
+        let p: knowledge::PuzzlesParams = serde_json::from_value(value.clone()).unwrap();
+        assert!(p.validate().is_err(), "{value}");
+    }
+}
+
+#[test]
+fn ids_are_one_to_a_hundred_letters_and_digits() {
+    let with = |ids: Vec<String>| knowledge::PuzzlesParams {
+        ids: Some(ids),
+        ..Default::default()
+    };
+    assert!(with(vec!["a".into()]).validate().is_ok());
+    assert!(
+        with(vec!["a".repeat(knowledge::MAX_PUZZLE_ID_BYTES)])
+            .validate()
+            .is_ok()
+    );
+    let hundred: Vec<String> = (0..knowledge::MAX_LIMIT).map(|n| format!("p{n}")).collect();
+    assert!(with(hundred.clone()).validate().is_ok());
+    let mut too_many = hundred;
+    too_many.push("extra".into());
+    assert!(with(too_many).validate().is_err());
+    assert!(with(vec![]).validate().is_err());
+    for bad in [
+        "",
+        "00 sHx",
+        "00-sHx",
+        "00_sHx",
+        "é",
+        &"a".repeat(knowledge::MAX_PUZZLE_ID_BYTES + 1),
+    ] {
+        assert!(with(vec![bad.to_string()]).validate().is_err(), "{bad:?}");
+        assert!(with(vec!["ok".into(), bad.to_string()]).validate().is_err());
+    }
+    assert!(knowledge::valid_puzzle_id("00sHx"));
+    assert!(!knowledge::valid_puzzle_id("00sH!"));
 }

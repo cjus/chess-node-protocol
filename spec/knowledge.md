@@ -22,7 +22,7 @@ the checksum the client says it has, so a damaged or swapped download is refused
 
 ```json
 {"capabilities": {"knowledge": {"import": true, "read": true, "puzzleSelection": true,
- "puzzleFilters": true, "space": true, "openingNames": true,
+ "puzzleFilters": true, "puzzleIds": true, "space": true, "openingNames": true,
  "kinds": ["lichess-puzzles", "lichess-evals", "sts-epd"], "contract": "draft-1"}}}
 ```
 
@@ -30,7 +30,8 @@ the checksum the client says it has, so a damaged or swapped download is refused
 `knowledge/puzzles`, `knowledge/analyses` and `knowledge/exercises`; `puzzleSelection` offers
 `knowledge/puzzles`' `order`, `seed` and `quality`, and `knowledge/puzzleFacets`;
 `puzzleFilters` (which needs `puzzleSelection`) offers `knowledge/puzzles`' `opening` and
-`daily`, and the `openings` of `knowledge/puzzleFacets`; `space` offers `knowledge/usage` and
+`daily`, and the `openings` of `knowledge/puzzleFacets`; `puzzleIds` (which needs `read` only)
+offers `knowledge/puzzles`' `ids`; `space` offers `knowledge/usage` and
 `knowledge/remove`; `openingNames` offers `knowledge/openingName`, which needs no import and
 no other switch. A missing switch is false. `kinds` are the kinds of file the node can import; a request for another kind is
 refused. A client sends knowledge requests only to a node whose `contract` is `draft-1`. A node
@@ -310,6 +311,28 @@ to no other node.
   days since 1970, say): everyone with the same imports gets the same puzzle that day.
 - They combine with `theme`, the ratings, `quality` and `order` as the other filters do.
 
+#### By identity
+
+A node that offers `puzzleIds` also takes `ids`, and a client sends it to no other node.
+
+```json
+{"ids": ["00008", "00sHx"]}
+```
+
+- `ids` are puzzles' identities as the source writes them (1–32 letters and digits, the `id` of
+  a puzzle in an answer), 1 to 100 of them. The answer is **the puzzles with those identities,
+  in the order the ids were given**, from complete imports. An identity the node has no puzzle
+  for is left out, not an error, so a client finds which are missing by comparing the answer
+  with what it asked; a repeated identity is answered once, at its first place. One identity
+  from two sources (two imports of the same puzzle) is answered once, from the newest complete
+  import.
+- `ids` **stands alone**: with `theme`, either rating, `after`, `limit`, `order`, `seed`,
+  `quality`, `opening` or `daily` it is -32602, since none of them has a meaning for puzzles
+  chosen by name. The answer has no `next`, `seed` or `quality`, and every puzzle asked for that
+  the node has is in it, since at most 100 are asked for.
+- It is the way back to a puzzle a client has met before: an identity doesn't change within a
+  source, and a client that kept it can fetch the puzzle again without keeping the puzzle.
+
 ### `knowledge/puzzleFacets`
 
 How many puzzles each theme has in each rating band: what a client needs to offer a choice of
@@ -460,7 +483,7 @@ played, is -32602.
 
 | Error | Meaning | Client action |
 | --- | --- | --- |
-| -32602 | Invalid params: an unknown kind, or a malformed path, manifest, checksum, theme, rating, limit, cursor, FEN, order or quality, a seed with any order but random, or a line of moves too long or with a move that isn't legal where it is played | Correct the request |
+| -32602 | Invalid params: an unknown kind, or a malformed path, manifest, checksum, theme, rating, limit, cursor, FEN, order, quality or puzzle identity, `ids` with another field or too many of them, a seed with any order but random, or a line of moves too long or with a move that isn't legal where it is played | Correct the request |
 | -32013 | Busy: an import or a removal is running, or the import to remove is | Wait for it, or cancel the import |
 | -32022 | Storage or I/O failed | Ask `knowledge/status` for the import's state |
 | -32025 | No import with that identity | List the imports |
@@ -474,6 +497,11 @@ polling, reading the records an import rejected, removing part of an import's kn
 searching puzzles by a position, and Lumbra's OTB games.
 
 ## Changes
+
+- **draft 1, 2026-12-19**, added to the draft: **puzzles by identity** (capability `puzzleIds`,
+  `knowledge/puzzles`' `ids`), so a client can fetch the puzzles it has met before from their
+  identities alone. All optional: a node that doesn't offer it, or a
+  request that doesn't send it, is unchanged.
 
 - **draft 1, 2026-11-18**, added to the draft: **opening names** (capability `openingNames`,
   `knowledge/openingName`), so a client can name the opening of any line of moves, offline and
