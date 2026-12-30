@@ -24,6 +24,7 @@ first nodes are cb2026, Solrac's engine, and `solrac-voice`.
 | --- | --- |
 | [`spec/cnp.md`](spec/cnp.md) | The specification |
 | [`crates/cnp`](crates/cnp) | The `cnp` Rust crate: the protocol's types and its stdin/stdout connection, for clients and nodes. It depends only on `serde` and `serde_json` |
+| [`crates/cnp-uci`](crates/cnp-uci) | `cnp-uci`, which makes any [UCI](https://www.chessprogramming.org/UCI) engine a CNP node: a crate for clients that start engines themselves, and a program for the rest |
 | [`conformance/`](conformance) | Conformance sessions: exchanges written as JSON lines that a node must pass |
 | [`crates/cnp-conformance`](crates/cnp-conformance) | `cnp-conformance`, which plays the sessions against a node program, and `cnp-example-node`, the smallest correct node |
 
@@ -58,6 +59,12 @@ To check a node, from this repository:
 
 ```sh
 cargo run -p cnp-conformance -- conformance -- path/to/node --its --arguments
+```
+
+To use an engine that speaks UCI, such as Stockfish, through CNP:
+
+```sh
+cargo run -p cnp-uci -- --option Threads=4 -- path/to/engine
 ```
 
 Any language can implement CNP without this crate: it is JSON, one message per line.
