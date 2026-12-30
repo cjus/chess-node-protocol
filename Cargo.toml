@@ -1,6 +1,6 @@
 # The Chess Node Protocol's workspace: `cnp`, the protocol's types and its stdin/stdout
-# connection, and `cnp-conformance`, the runner for the conformance sessions in
-# `conformance/`. The specification is `spec/cnp.md`.
+# connection; `cnp-conformance`, the runner for the conformance sessions in `conformance/`; and
+# `cnp-uci`, which makes a UCI engine a CNP node. The specification is `spec/cnp.md`.
 
 [workspace]
 resolver = "3"
@@ -17,6 +17,7 @@ publish = false
 
 [workspace.dependencies]
 cnp = { path = "crates/cnp" }
+cnp-conformance = { path = "crates/cnp-conformance" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
