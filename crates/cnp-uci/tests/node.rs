@@ -49,7 +49,9 @@ struct Script {
 
 impl Script {
     fn say(&mut self, line: &str) {
-        writeln!(self.says, "{line}").unwrap();
+        // The line and its end in one write: `writeln!` makes two, and a test's other thread
+        // that writes to the same pipe could come between them.
+        self.says.write_all(format!("{line}\n").as_bytes()).unwrap();
     }
 
     /// The next line it is told is this one.
@@ -619,7 +621,7 @@ fn an_engine_that_never_stops_talking_is_still_told_to_stop() {
     client.search(2, &start(for_ms(50)));
     script.go();
     let mut says = script.says.try_clone().unwrap();
-    thread::spawn(move || while writeln!(says, "info depth 1 currmove e2e4").is_ok() {});
+    thread::spawn(move || while says.write_all(b"info depth 1 currmove e2e4\n").is_ok() {});
     script.hears("stop");
     script.say("bestmove e2e4");
     client.result(2);
